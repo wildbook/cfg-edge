@@ -52,7 +52,7 @@ jobs:
         run: nix flake check -L
 
       - name: Build
-        run: nix build .#release .#make-release -o result
+        run: nix build .#release .#make-release .#ipxe-iso -o result
 
       - name: Commit flake.lock
         if: github.event_name == 'schedule' || inputs.update
@@ -80,14 +80,16 @@ jobs:
           key="$RUNNER_TEMP/minisign.key"
           (umask 077 && printf '%s\n' "$MINISIGN_KEY" > "$key")
           result-1/bin/make-release result out "$base" "$key" "$tag" "$urgent"
+          install -m 0644 result-2/ipxe.iso out/ipxe.iso
           rm -f "$key"
 
           # Nothing changed for the VPS: don't publish.
           identity='.image.toplevel + " " + .bundle.sha256'
-          if gh release download --pattern manifest.json --output previous.json 2>/dev/null \
-            && [ "$(jq -r "$identity" previous.json)" = "$(jq -r "$identity" out/manifest.json)" ] \
+          if gh release download --pattern manifest.json --pattern ipxe.iso --dir previous 2>/dev/null \
+            && [ "$(jq -r "$identity" previous/manifest.json)" = "$(jq -r "$identity" out/manifest.json)" ] \
+            && cmp -s previous/ipxe.iso out/ipxe.iso \
             && [ "$urgent" = false ]; then
-            echo "image and bundle unchanged since the latest release"
+            echo "image, bundle and boot ISO unchanged since the latest release"
             exit 0
           fi
 

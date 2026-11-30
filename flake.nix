@@ -33,6 +33,7 @@
       packages.${system} = {
         inherit bundle;
         make-release = pkgs.callPackage ./lib/make-release.nix { };
+        ipxe-iso = pkgs.callPackage ./lib/ipxe.nix { };
         release = import ./lib/release.nix { inherit (pkgs) runCommand writeText; } {
           kernel = "${edge.config.system.build.kernel}/${edge.config.system.boot.loader.kernelFile}";
           initrd = "${edge.config.system.build.netbootRamdisk}/initrd";
