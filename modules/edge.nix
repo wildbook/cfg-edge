@@ -110,6 +110,10 @@ in
     # is root on tty1 with the kernel's default keymap, without a logind session or user manager.
     console.enable = false;
     systemd.oomd.enable = false;
+    fonts.fontconfig.enable = false;
+    # edge-sync loads the release's kernel itself; NixOS's own kexec prep would need the kernel in
+    # the store, which the image leaves out.
+    boot.kexec.enable = false;
     services.nscd.enable = false;
     system.nssModules = lib.mkForce [ ];
     security.pam.services.login = {
