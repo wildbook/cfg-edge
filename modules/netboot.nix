@@ -13,17 +13,28 @@
   systemd.services.register-nix-paths.enable = false;
 
   # The squashfs is already zstd-compressed; compressing the archive around it again only makes the
-  # kernel decompress 170 MB at boot for nothing.
-  system.build.netbootRamdisk = lib.mkForce (
-    pkgs.makeInitrdNG {
-      compressor = "cat";
-      prepend = [ "${config.system.build.initialRamdisk}/initrd" ];
-      contents = [
-        {
-          source = config.system.build.squashfsStore;
-          target = "/nix-store.squashfs";
-        }
-      ];
-    }
-  );
+  # kernel decompress 170 MB at boot for nothing. The kernel only takes an uncompressed archive that
+  # starts on a 4-byte boundary, so the compressed initrd in front of it is padded with zeros.
+  system.build.netbootRamdisk =
+    let
+      store = pkgs.makeInitrdNG {
+        compressor = "cat";
+        contents = [
+          {
+            source = config.system.build.squashfsStore;
+            target = "/nix-store.squashfs";
+          }
+        ];
+      };
+    in
+    lib.mkForce (
+      pkgs.runCommand "initrd" { } ''
+        mkdir $out
+        cp ${config.system.build.initialRamdisk}/initrd $out/initrd
+        chmod u+w $out/initrd
+        size=$(stat -c %s $out/initrd)
+        head -c $(((4 - size % 4) % 4)) /dev/zero >>$out/initrd
+        cat ${store}/initrd >>$out/initrd
+      ''
+    );
 }
