@@ -39,11 +39,13 @@ secrets() {
   fi
   [ -s "$state/wg.key" ] && return 0
 
-  local raw key
+  local raw key waited=""
+  # Right after boot the first try usually comes before DHCP has finished.
   until raw=$(curl -fsS --connect-timeout 2 --max-time 5 -H 'Metadata-Token: cloudinit' \
     "$EDGE_METADATA_URL/v1.json" | jq -er '."user-data"'); do
-    log "metadata not reachable yet"
-    sleep 1
+    [ -n "$waited" ] || log "metadata not reachable yet"
+    waited=1
+    sleep 0.2
   done
   key=$(printf '%s' "$raw" | tr -d ' \t\r\n')
   if ! is_wg_key "$key"; then
