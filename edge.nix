@@ -36,6 +36,13 @@
       to = "10.77.0.2:8080";
       proxyProtocol = true;
     }
+    {
+      # Owncast's RTMP ingest; Owncast doesn't take PROXY headers.
+      name = "rtmp";
+      proto = "tcp";
+      port = 1935;
+      to = "10.77.0.2:1935";
+    }
   ];
 
   # Public addresses the leak check allows in this repo.
