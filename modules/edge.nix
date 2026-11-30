@@ -111,6 +111,10 @@ in
       "loglevel=4"
       # A panic (say, a bad image after a kexec) reboots through iPXE into the latest release.
       "panic=10"
+      # Lands in PID 1's environment. systemd handles at most 5 mount table changes a second by
+      # default, and the initrd's chain of mounts (store, etc overlay, credentials) hit that three
+      # times, each a ~1 s stall.
+      "SYSTEMD_DEFAULT_MOUNT_RATE_LIMIT_BURST=100"
     ];
     boot.kernel.sysctl."net.ipv4.ip_forward" = 1;
     boot.kernelModules = [ "wireguard" ];
