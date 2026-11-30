@@ -25,7 +25,9 @@ To roll back, mark an older release as latest.
 
 The instance boots `ipxe.iso` from a release, added under ISOs as a custom ISO. It's a current
 iPXE with the Mozilla roots built in that chains to the latest `netboot.ipxe`. Vultr's built-in
-iPXE can't negotiate TLS with GitHub's asset host. Re-upload the ISO if a release changes it.
+iPXE can't negotiate TLS with GitHub's asset host. Vultr's ISO import doesn't follow redirects, so
+give it the `release-assets.githubusercontent.com` URL the release link redirects to. Re-upload the
+ISO if a release changes it.
 
 User data is the VPS's WireGuard private key. It's only read on a cold boot, so to rotate it: set
 the new key as user data, put the new public key on the backend, then restart the instance.
