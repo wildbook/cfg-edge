@@ -212,7 +212,7 @@ do_kexec() {
     log "no staged image"
     return 1
   fi
-  local tmp size
+  local tmp size dev gw
   tmp=$(mktemp -d /var/lib/edge/handoff.XXXXXX)
   mkdir "$tmp/edge-handoff"
   install -m 0400 "$state/wg.key" "$tmp/edge-handoff/wg.key"
@@ -223,6 +223,12 @@ do_kexec() {
   # Where each peer is right now, so the new system can start the handshake itself instead of
   # waiting for the backend's session to time out.
   wg show wg0 endpoints | awk '$2 != "(none)"' >"$tmp/edge-handoff/endpoints" || true
+  # The address and default route, so the new system answers before udev and DHCP get to the NIC.
+  read -r gw dev < <(ip -4 route show default | awk '{ print $3, $5; exit }') || true
+  if [ -n "${dev:-}" ]; then
+    printf '%s %s %s\n' "$dev" "$(ip -4 -o addr show dev "$dev" scope global | awk '{ print $4; exit }')" \
+      "$gw" >"$tmp/edge-handoff/ipv4"
+  fi
   date +%s.%N >"$tmp/edge-handoff/kexec-started"
 
   # The kernel unpacks concatenated initramfs archives; each must start on a 4-byte boundary.
@@ -245,7 +251,14 @@ do_kexec() {
 }
 
 boot() {
-  local dir="" sha pk ep ip
+  local dir="" sha pk ep ip dev addr gw
+  if [ -s "$handoff/ipv4" ] && read -r dev addr gw <"$handoff/ipv4" && [ -n "$addr" ]; then
+    ip link set "$dev" up || true
+    ip addr replace "$addr" dev "$dev" || true
+    # proto static so networkd keeps it (KeepConfiguration=static); above DHCP's metric so the
+    # route DHCP installs takes over once it's there.
+    ip route replace default via "$gw" dev "$dev" proto static metric 2048 || true
+  fi
   if [ -s "$handoff/bundle.tar.gz" ]; then
     sha=$(cat "$handoff/bundle.sha256")
     if sha_ok "$handoff/bundle.tar.gz" "$sha"; then
@@ -254,7 +267,7 @@ boot() {
   fi
   if [ -z "$dir" ]; then
     until fetch_manifest && dir=$(fetch_bundle); do
-      sleep 2
+      sleep 0.5
     done
   fi
   apply "$dir"

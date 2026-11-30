@@ -131,6 +131,8 @@ in
       # default, and the initrd's chain of mounts (store, etc overlay, credentials) hit that three
       # times, each a ~1 s stall.
       "SYSTEMD_DEFAULT_MOUNT_RATE_LIMIT_BURST=100"
+      # The NIC stays eth0, so the address handed over at a kexec can go on before udev gets to it.
+      "net.ifnames=0"
     ];
     boot.kernel.sysctl."net.ipv4.ip_forward" = 1;
     boot.kernelModules = [ "wireguard" ];
@@ -195,9 +197,12 @@ in
     networking.firewall.enable = false; # the bundle's nftables ruleset is the firewall
     services.resolved.enable = true;
     systemd.network.wait-online.enable = false;
+    # Leaves the address and route edge-sync puts on from the kexec handoff until DHCP has its own.
+    systemd.network.networks."99-ethernet-default-dhcp".networkConfig.KeepConfiguration = "static";
 
-    # A kexec appends /edge-handoff (WireGuard key, current bundle, peer endpoints) to the new
-    # initrd. The initrd's /run survives switch-root, so copying it there carries it into the system.
+    # A kexec appends /edge-handoff (WireGuard key, current bundle, peer endpoints, IPv4 address and
+    # default route) to the new initrd. The initrd's /run survives switch-root, so copying it there
+    # carries it into the system.
     boot.initrd.systemd.services.edge-handoff = {
       description = "Carry edge state across kexec";
       wantedBy = [ "initrd.target" ];
@@ -212,11 +217,18 @@ in
       '';
     };
 
+    # The edge services don't wait for basic.target: on one vCPU the rest of sysinit (udev
+    # coldplug, users, tmpfiles) is most of userspace's boot, and after a kexec the handoff holds
+    # everything they need. They only need the kernel side: wireguard loaded, sysctls applied.
     systemd.services = {
       edge-secrets = {
         description = "Edge: WireGuard key from instance metadata";
         wantedBy = [ "multi-user.target" ];
-        after = [ "network.target" ];
+        after = [
+          "systemd-modules-load.service"
+          "systemd-sysctl.service"
+        ];
+        unitConfig.DefaultDependencies = false;
         serviceConfig = {
           Type = "oneshot";
           RemainAfterExit = true;
@@ -231,6 +243,7 @@ in
         wantedBy = [ "multi-user.target" ];
         requires = [ "edge-secrets.service" ];
         after = [ "edge-secrets.service" ];
+        unitConfig.DefaultDependencies = false;
         serviceConfig = {
           Type = "oneshot";
           RemainAfterExit = true;
@@ -245,6 +258,7 @@ in
         wantedBy = [ "multi-user.target" ];
         requires = [ "edge-boot.service" ];
         after = [ "edge-boot.service" ];
+        unitConfig.DefaultDependencies = false;
         serviceConfig = {
           Type = "notify";
           ExecStart = "${lib.getExe pkgs.haproxy} -Ws -f /run/edge/current/haproxy.cfg -p /run/haproxy/haproxy.pid -S /run/haproxy/master.sock";
