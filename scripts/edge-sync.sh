@@ -239,9 +239,9 @@ do_kexec() {
   fi
   rm -rf "$next"
   log "kexec into the staged image"
-  # Nothing on this box needs a clean shutdown: skip stopping units one by one and let systemd
-  # kill everything and unmount.
-  systemctl kexec --force
+  # Nothing on this box needs a clean shutdown, and everything lives in RAM that the new kernel
+  # discards anyway: jump straight in without killing processes or unmounting.
+  systemctl kexec --force --force
 }
 
 boot() {
