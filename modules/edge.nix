@@ -107,7 +107,6 @@ in
     security.sudo.enable = false;
 
     boot.kernelParams = [
-      "console=ttyS0,115200"
       "console=tty0"
       "loglevel=4"
       # A panic (say, a bad image after a kexec) reboots through iPXE into the latest release.
@@ -115,6 +114,9 @@ in
     ];
     boot.kernel.sysctl."net.ipv4.ip_forward" = 1;
     boot.kernelModules = [ "wireguard" ];
+    # The initrd only has to mount the store, so it has no business probing the provider's IDE
+    # CD-ROM and USB tablet.
+    boot.initrd.includeDefaultModules = false;
 
     # The image lives in RAM, and a kexec briefly holds a second copy, so keep only the modules a
     # virtio VM doing nftables and WireGuard needs. The full tree would more than double the image.

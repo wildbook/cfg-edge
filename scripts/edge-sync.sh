@@ -216,6 +216,7 @@ do_kexec() {
   # Where each peer is right now, so the new system can start the handshake itself instead of
   # waiting for the backend's session to time out.
   wg show wg0 endpoints | awk '$2 != "(none)"' >"$tmp/edge-handoff/endpoints" || true
+  date +%s.%N >"$tmp/edge-handoff/kexec-started"
 
   # The kernel unpacks concatenated initramfs archives; each must start on a 4-byte boundary.
   size=$(stat -c %s "$next/initrd")
@@ -231,7 +232,9 @@ do_kexec() {
   fi
   rm -rf "$next"
   log "kexec into the staged image"
-  systemctl kexec
+  # Nothing on this box needs a clean shutdown: skip stopping units one by one and let systemd
+  # kill everything and unmount.
+  systemctl kexec --force
 }
 
 boot() {
@@ -249,6 +252,10 @@ boot() {
   fi
   apply "$dir"
   log "applied bundle $(basename "$dir")"
+  if [ -s "$handoff/kexec-started" ]; then
+    log "$(awk -v s="$(cat "$handoff/kexec-started")" -v n="$(date +%s.%N)" \
+      'BEGIN { printf "%.2f s from kexec start to bundle applied", n - s }')"
+  fi
 
   if [ -s "$handoff/endpoints" ]; then
     while read -r pk ep; do
