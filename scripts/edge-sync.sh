@@ -16,8 +16,13 @@ mkdir -p "$state/bundles" /var/lib/edge
 
 log() { echo "$*" >&2; }
 
-fetch() { # url dest
-  curl -fsSL --connect-timeout 5 --max-time 600 --retry 3 --retry-delay 2 -o "$2" "$1"
+fetch() { # url dest [url dest ...], in one curl so the connections are reused
+  local args=()
+  while [ $# -gt 0 ]; do
+    args+=(-o "$2" "$1")
+    shift 2
+  done
+  curl -fsSL --fail-early --connect-timeout 5 --max-time 600 --retry 3 --retry-delay 2 "${args[@]}"
 }
 
 sha_ok() { # file sha256
@@ -62,8 +67,8 @@ secrets() {
 fetch_manifest() { # -> $state/manifest.json, signature checked
   local tmp
   tmp=$(mktemp -d "$state/manifest.XXXXXX")
-  if fetch "$EDGE_RELEASE_URL/manifest.json" "$tmp/m" &&
-    fetch "$EDGE_RELEASE_URL/manifest.json.minisig" "$tmp/m.minisig" &&
+  if fetch "$EDGE_RELEASE_URL/manifest.json" "$tmp/m" \
+    "$EDGE_RELEASE_URL/manifest.json.minisig" "$tmp/m.minisig" &&
     minisign -Vqm "$tmp/m" -p "$EDGE_MINISIGN_PUBKEY" -x "$tmp/m.minisig"; then
     mv "$tmp/m" "$state/manifest.json"
     rm -rf "$tmp"
