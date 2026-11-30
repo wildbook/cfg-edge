@@ -106,6 +106,19 @@ in
     programs.nano.enable = false;
     security.sudo.enable = false;
 
+    # Left out so the edge services have the single vCPU to themselves at boot. The console login
+    # is root on tty1 with the kernel's default keymap, without a logind session or user manager.
+    console.enable = false;
+    systemd.oomd.enable = false;
+    security.enableWrappers = false;
+    services.nscd.enable = false;
+    system.nssModules = lib.mkForce [ ];
+    security.pam.services.login = {
+      startSession = lib.mkForce false;
+      lastlog.enable = lib.mkForce false;
+    };
+    users.manageLingering = false;
+
     boot.kernelParams = [
       "console=tty0"
       "loglevel=4"
