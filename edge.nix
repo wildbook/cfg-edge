@@ -1,0 +1,43 @@
+# Forwards, WireGuard peers and egress sources. CI turns this into a config bundle, and the VPS
+# applies it live (nftables swap, HAProxy reload, `wg syncconf`).
+#
+# Peers have no `endpoint`: they connect in, and the VPS learns their address from the handshake.
+{
+  wireguard = {
+    listenPort = 51820;
+    address = "10.77.0.1/30";
+    peers = [
+      {
+        name = "backend";
+        publicKey = "oRRZGuS++Iaxy0jcax8PrxBPsEjJ2utHOcSvMhDqHCg=";
+        allowedIPs = [ "10.77.0.2/32" ];
+      }
+    ];
+  };
+
+  # Tunnel sources that may use the VPS as their internet exit (stellar and Owncast federation
+  # egress; the backend SNATs those containers to 10.77.0.2 on the tunnel).
+  egressFrom = [ "10.77.0.2/32" ];
+
+  # proto "tcp" goes through HAProxy (proxyProtocol = true sends PROXY v2 with the client IP);
+  # proto "udp" is an nftables DNAT, and the backend sees the VPS's tunnel address as the source.
+  forwards = [
+    {
+      name = "https";
+      proto = "tcp";
+      port = 443;
+      to = "10.77.0.2:8443";
+      proxyProtocol = true;
+    }
+    {
+      name = "http";
+      proto = "tcp";
+      port = 80;
+      to = "10.77.0.2:8080";
+      proxyProtocol = true;
+    }
+  ];
+
+  # Public addresses the leak check allows in this repo.
+  publicAddresses = [ ];
+}

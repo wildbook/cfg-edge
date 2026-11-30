@@ -1,0 +1,40 @@
+# cfg-edge
+
+The VPS in front of my homelab. A RAM-only NixOS netboot image running WireGuard, HAProxy and
+nftables. The backend connects to it over WireGuard, and it forwards public traffic down the
+tunnel. TLS ends on the backend.
+
+## Forwards
+
+Edit `edge.nix` and push. CI tests it and publishes a release, and the VPS applies it within a
+couple of minutes without restarting anything. If applying fails, it rolls back.
+
+TCP forwards with `proxyProtocol = true` pass the client IP as PROXY v2, so trust `10.77.0.1` for
+it on the backend. UDP forwards are plain DNAT.
+
+## Updates
+
+New images are downloaded when they're published and kexec'd into at 04:00. Put `[urgent]` in the
+commit message to do it right away. On the first Monday of the month it does a full reboot instead.
+
+CI runs `nix flake update` every Monday. Bump `nixos-26.11` in `flake.nix` when it goes EOL.
+
+To roll back, mark an older release as latest.
+
+## Vultr
+
+OS is "iPXE custom script":
+
+```
+#!ipxe
+dhcp
+chain https://github.com/wildbook/cfg-edge/releases/latest/download/netboot.ipxe
+```
+
+User data is the VPS's WireGuard private key. It's only read on a cold boot, so to rotate it: set
+the new key as user data, put the new public key on the backend, then restart the instance.
+
+## Signing
+
+Manifests are signed with the `MINISIGN_KEY` secret and checked against `keys/minisign.pub`.
+Changing the key needs a new image and a restart.

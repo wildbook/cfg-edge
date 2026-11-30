@@ -1,0 +1,100 @@
+name: release
+
+on:
+  push:
+    branches: [main]
+  schedule:
+    # Mondays: update nixpkgs, test, and publish if anything changed. The VPS stages the new
+    # image and kexecs into it at 04:00 the next night.
+    - cron: "17 3 * * 1"
+  workflow_dispatch:
+    inputs:
+      update:
+        description: Update flake.lock first
+        type: boolean
+        default: false
+      urgent:
+        description: Kexec into the new image right away instead of at 04:00
+        type: boolean
+        default: false
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+            | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - uses: cachix/install-nix-action@v31
+        with:
+          extra_nix_config: |
+            system-features = nixos-test benchmark big-parallel kvm
+
+      - name: Update flake.lock
+        if: github.event_name == 'schedule' || inputs.update
+        run: nix flake update
+
+      - name: Check (leak check, VM test)
+        run: nix flake check -L
+
+      - name: Build
+        run: nix build .#release .#make-release -o result
+
+      - name: Commit flake.lock
+        if: github.event_name == 'schedule' || inputs.update
+        run: |
+          if ! git diff --quiet flake.lock; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git commit -m "flake.lock: update" flake.lock
+            git push
+          fi
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MINISIGN_KEY: ${{ secrets.MINISIGN_KEY }}
+        run: |
+          set -euo pipefail
+          tag="edge-$(date -u +%Y%m%d-%H%M)-$(git rev-parse --short HEAD)"
+          base="https://github.com/${GITHUB_REPOSITORY}/releases/download/$tag"
+          urgent=false
+          if [ "${{ inputs.urgent }}" = true ] || git log -1 --format=%B | grep -qF '[urgent]'; then
+            urgent=true
+          fi
+
+          key="$RUNNER_TEMP/minisign.key"
+          (umask 077 && printf '%s\n' "$MINISIGN_KEY" > "$key")
+          result-1/bin/make-release result out "$base" "$key" "$tag" "$urgent"
+          rm -f "$key"
+
+          # Nothing changed for the VPS: don't publish.
+          identity='.image.toplevel + " " + .bundle.sha256'
+          if gh release download --pattern manifest.json --output previous.json 2>/dev/null \
+            && [ "$(jq -r "$identity" previous.json)" = "$(jq -r "$identity" out/manifest.json)" ] \
+            && [ "$urgent" = false ]; then
+            echo "image and bundle unchanged since the latest release"
+            exit 0
+          fi
+
+          gh release create "$tag" out/* --title "$tag" --latest \
+            --notes "Image \`$(jq -r .image.toplevel out/manifest.json)\`, bundle \`$(jq -r .bundle.sha256 out/manifest.json)\`, urgent: $urgent."
+
+          # Keep the 10 newest releases; older ones are only useful for a manual rollback.
+          gh release list --limit 100 --json tagName,createdAt \
+            --jq 'sort_by(.createdAt) | reverse | .[10:] | .[].tagName' \
+            | xargs -r -n1 gh release delete --cleanup-tag --yes
