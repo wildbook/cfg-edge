@@ -110,7 +110,6 @@ in
     # is root on tty1 with the kernel's default keymap, without a logind session or user manager.
     console.enable = false;
     systemd.oomd.enable = false;
-    security.enableWrappers = false;
     services.nscd.enable = false;
     system.nssModules = lib.mkForce [ ];
     security.pam.services.login = {

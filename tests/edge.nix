@@ -241,6 +241,10 @@ in
         edge.succeed('test "$(cat /run/edge/current.sha256)" = "${sha bundle1}"')
         backend.wait_until_succeeds("ping -c 1 -W 1 10.77.0.1")
 
+    with subtest("the console logs straight in as root and takes input"):
+        edge.send_chars("touch /tmp/console-ok\n")
+        edge.wait_for_file("/tmp/console-ok", timeout=60)
+
     with subtest("the backend sees the client's address through PROXY protocol"):
         client.wait_until_succeeds(f"curl -4fsS http://edge:443/ | grep -x {client_ip}")
         client.succeed(f"curl -4fsS http://edge:80/ | grep -x 'http {client_ip}'")
