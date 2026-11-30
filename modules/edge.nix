@@ -110,6 +110,8 @@ in
       "console=ttyS0,115200"
       "console=tty0"
       "loglevel=4"
+      # A panic (say, a bad image after a kexec) reboots through iPXE into the latest release.
+      "panic=10"
     ];
     boot.kernel.sysctl."net.ipv4.ip_forward" = 1;
     boot.kernelModules = [ "wireguard" ];
