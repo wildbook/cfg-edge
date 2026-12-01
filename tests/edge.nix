@@ -1,6 +1,7 @@
 # A client reaches the backend through the edge with its real IP; config changes apply live
-# without restarting HAProxy; broken and tampered releases are refused; a new image is staged and
-# kexec'd into, and the WireGuard key, bundle and peer endpoint carry over without the network.
+# without restarting HAProxy; broken and tampered releases are refused; the webhook from user-data
+# hears when the backend stops answering; a new image is staged and kexec'd into, and the
+# WireGuard key, bundle and peer endpoint carry over without the network.
 { self }:
 { config, pkgs, ... }:
 let
@@ -11,6 +12,36 @@ let
   vpsPub = "NtyzSIfsrOx8dM2iHS/8AWOWaSu6yV/Egtt9o5zJHjo=";
   backendKey = "4FksFse7pdGJdnSUK2ARKU3lSIzzBC4Qil/9c7lJu0Y=";
   backendPub = "0kRs5uZS2JsqMXRf2sdBG5EMb4L5CZ8uyd6vmyhJQ2Y=";
+  # Line 2 of user-data; must never show up in a message or the edge's journal.
+  hookToken = "wh-s3cr3t-Q7kXv2pLm9";
+  webhookUrl = "http://198.51.100.10/hooks/${hookToken}";
+
+  # Stand-in for Discord: appends each POST body to a file, and only accepts the right path.
+  webhookReceiver = pkgs.writeText "webhook-receiver.py" ''
+    import http.server
+
+    POSTS = "/var/lib/webhook/posts"
+    open(POSTS, "a").close()
+
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_POST(self):
+            body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
+            if self.path != "/hooks/${hookToken}":
+                self.send_response(404)
+                self.end_headers()
+                return
+            with open(POSTS, "ab") as f:
+                f.write(body + b"\n")
+            self.send_response(204)
+            self.end_headers()
+
+        def log_message(self, *args):
+            pass
+
+
+    http.server.HTTPServer(("127.0.0.1", 8000), Handler).serve_forever()
+  '';
 
   signingKey = pkgs.runCommand "edge-test-minisign" { nativeBuildInputs = [ pkgs.minisign ]; } ''
     mkdir $out
@@ -34,6 +65,7 @@ let
       ];
     };
     egressFrom = [ "10.77.0.2/32" ];
+    watch.url = "http://10.77.0.2:8099/health";
     forwards = [
       {
         name = "https";
@@ -111,7 +143,9 @@ let
     jq '.release = "tampered"' ${v1}/manifest.json > $out/manifest.json
   '';
 
-  metadata = pkgs.writeTextDir "v1.json" (builtins.toJSON { user-data = vpsKey + "\n"; });
+  metadata = pkgs.writeTextDir "v1.json" (
+    builtins.toJSON { user-data = vpsKey + "\n" + webhookUrl + "\n"; }
+  );
 
   sha = bundle: "$(sha256sum ${bundle}/bundle.tar.gz | cut -c1-64)";
 
@@ -135,6 +169,14 @@ in
         virtualHosts.releases = {
           default = true;
           root = "/srv";
+          locations."/hooks/".proxyPass = "http://127.0.0.1:8000";
+        };
+      };
+      systemd.services.webhook = {
+        wantedBy = [ "multi-user.target" ];
+        serviceConfig = {
+          ExecStart = "${pkgs.python3.interpreter} ${webhookReceiver}";
+          StateDirectory = "webhook";
         };
       };
       networking.firewall.allowedTCPPorts = [ 80 ];
@@ -184,6 +226,11 @@ in
           server { listen 25565; location / { return 200 "game\n"; } }
           server { listen 25566; location / { return 200 "game2\n"; } }
         '';
+      };
+      # Gatus's /health stand-in, reached over the tunnel (wg0 is trusted).
+      systemd.services.health = {
+        wantedBy = [ "multi-user.target" ];
+        serviceConfig.ExecStart = "${pkgs.python3.interpreter} -m http.server 8099 --bind 0.0.0.0 --directory ${pkgs.writeTextDir "health" "ok\n"}";
       };
     };
 
@@ -276,6 +323,25 @@ in
         releases.succeed("ln -sfn ${tampered} /srv/latest")
         edge.succeed("systemctl start edge-sync.service")
         edge.succeed('test "$(cat /run/edge/current.sha256)" = "${sha bundle2}"')
+
+    with subtest("the webhook hears when the backend stops answering, and when it's back"):
+        posts = "/var/lib/webhook/posts"
+        releases.wait_for_unit("webhook.service")
+        edge.wait_for_unit("edge-watch.service")
+        edge.wait_until_succeeds("curl -fsS -m 3 http://10.77.0.2:8099/health")
+        seen = int(releases.succeed(f"cat {posts} 2>/dev/null | wc -l").strip())
+        new = f"tail -n +{seen + 1} {posts}"
+        backend.succeed("systemctl stop health")
+        # 6 failed checks 5 s apart, so about 30 s.
+        releases.wait_until_succeeds(
+            f"{new} | grep -F 'backend unreachable over the tunnel for' | grep -qF 'http://10.77.0.2:8099/health'",
+            timeout=timedelta(seconds=120),
+        )
+        backend.succeed("systemctl start health")
+        releases.wait_until_succeeds(f"{new} | grep -qF 'backend reachable again after'", timeout=timedelta(seconds=60))
+        releases.fail(f"grep -qF ${hookToken} {posts}")
+        releases.fail(f"grep -qE '[A-Za-z0-9+/]{{43}}=' {posts}")
+        edge.fail("journalctl -b | grep -qF ${hookToken}")
 
     with subtest("a new image is staged, kexec'd into, and the state carries over"):
         releases.succeed("ln -sfn ${v4} /srv/latest")

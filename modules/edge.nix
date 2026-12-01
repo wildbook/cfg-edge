@@ -72,7 +72,7 @@ in
     metadataUrl = lib.mkOption {
       type = lib.types.str;
       default = "http://169.254.169.254";
-      description = "Instance metadata service; user-data holds the WireGuard private key.";
+      description = "Instance metadata service; user-data holds the WireGuard private key and, on line 2, the Discord webhook URL.";
     };
     minisignPublicKey = lib.mkOption {
       type = lib.types.path;
@@ -293,6 +293,22 @@ in
         serviceConfig = {
           Type = "oneshot";
           ExecStart = "${lib.getExe edgeSync} maintenance";
+        };
+      };
+
+      edge-watch = {
+        description = "Edge: alert on Discord when the backend stops answering";
+        wantedBy = [ "multi-user.target" ];
+        after = [
+          "systemd-modules-load.service"
+          "systemd-sysctl.service"
+          "edge-boot.service"
+        ];
+        unitConfig.DefaultDependencies = false;
+        serviceConfig = {
+          ExecStart = "${lib.getExe edgeSync} watch";
+          Restart = "always";
+          RestartSec = 5;
         };
       };
     };

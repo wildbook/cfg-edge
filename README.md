@@ -29,8 +29,16 @@ iPXE can't negotiate TLS with GitHub's asset host. Vultr's ISO import doesn't fo
 give it the `release-assets.githubusercontent.com` URL the release link redirects to. Re-upload the
 ISO if a release changes it.
 
-User data is the VPS's WireGuard private key. It's only read on a cold boot, so to rotate it: set
-the new key as user data, put the new public key on the backend, then restart the instance.
+User data is two lines: the VPS's WireGuard private key, then optionally a Discord webhook URL. The
+key is only read on a cold boot, so to rotate it: set the new key as user data, put the new public
+key on the backend, then restart the instance.
+
+## Monitoring
+
+`edge-watch` checks `watch.url` from `edge.nix` (the backend's Gatus `/health`) over the tunnel
+every 5 s. After 30 s without an answer it posts to the webhook on line 2 of the user data, and
+again when the backend is back. Without a webhook it checks the user data again every 10 minutes,
+so adding one doesn't need a restart.
 
 ## Signing
 

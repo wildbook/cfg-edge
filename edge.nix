@@ -19,6 +19,10 @@
   # egress; the backend SNATs those containers to 10.77.0.2 on the tunnel).
   egressFrom = [ "10.77.0.2/32" ];
 
+  # Polled every 5 s over the tunnel by edge-watch, which posts to the Discord webhook from
+  # user-data when it stops answering for 30 s, and again when it's back.
+  watch.url = "http://10.77.0.2:8099/health";
+
   # proto "tcp" goes through HAProxy (proxyProtocol = true sends PROXY v2 with the client IP);
   # proto "udp" is an nftables DNAT, and the backend sees the VPS's tunnel address as the source.
   forwards = [

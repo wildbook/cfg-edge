@@ -8,6 +8,8 @@
 #   maintenance  04:00: cold boot through iPXE on the first Monday of the month, otherwise
 #                kexec into a staged image if there is one
 #   kexec        kexec into the staged image now
+#   watch        post to the Discord webhook from user-data when the bundle's watch.url stops
+#                answering, and again when it's back
 
 state=/run/edge
 next=/var/lib/edge/next
@@ -37,6 +39,36 @@ is_wg_key() {
   [[ $1 =~ ^[A-Za-z0-9+/]{43}=$ ]]
 }
 
+ud_key=""
+ud_webhook=""
+
+user_data_lines() { # text: line 1 the WireGuard key, optional line 2 a webhook URL
+  local l1="" l2=""
+  { IFS= read -r l1 || true; IFS= read -r l2 || true; } <<<"$1"
+  l1=${l1//[[:space:]]/}
+  is_wg_key "$l1" || return 1
+  ud_key=$l1
+  ud_webhook=${l2//[[:space:]]/}
+}
+
+user_data() { # retry-delay -> ud_key, ud_webhook; retries until the metadata service answers
+  local raw decoded waited=""
+  until raw=$(curl -fsS --connect-timeout 2 --max-time 5 -H 'Metadata-Token: cloudinit' \
+    "$EDGE_METADATA_URL/v1.json" | jq -er '."user-data"'); do
+    [ -n "$waited" ] || log "metadata not reachable yet"
+    waited=1
+    sleep "$1"
+  done
+  ud_key=""
+  ud_webhook=""
+  user_data_lines "$raw" && return 0
+  # The whole user-data may be base64-encoded.
+  decoded=$(printf '%s' "$raw" | tr -d ' \t\r\n' | base64 -d 2>/dev/null || true)
+  user_data_lines "$decoded" && return 0
+  log "line 1 of user-data is not a WireGuard private key"
+  return 1
+}
+
 secrets() {
   if [ -s "$handoff/wg.key" ]; then
     install -m 0400 "$handoff/wg.key" "$state/wg.key"
@@ -44,23 +76,10 @@ secrets() {
   fi
   [ -s "$state/wg.key" ] && return 0
 
-  local raw key waited=""
   # Right after boot the first try usually comes before DHCP has finished.
-  until raw=$(curl -fsS --connect-timeout 2 --max-time 5 -H 'Metadata-Token: cloudinit' \
-    "$EDGE_METADATA_URL/v1.json" | jq -er '."user-data"'); do
-    [ -n "$waited" ] || log "metadata not reachable yet"
-    waited=1
-    sleep 0.2
-  done
-  key=$(printf '%s' "$raw" | tr -d ' \t\r\n')
-  if ! is_wg_key "$key"; then
-    key=$(printf '%s' "$key" | base64 -d 2>/dev/null | tr -d ' \t\r\n' || true)
-  fi
-  if ! is_wg_key "$key"; then
-    log "user-data is not a WireGuard private key"
-    return 1
-  fi
-  (umask 077 && printf '%s\n' "$key" >"$state/wg.key.tmp")
+  user_data 0.2 || return 1
+  (umask 077 && printf '%s\n' "$ud_key" >"$state/wg.key.tmp")
+  ud_key=""
   mv "$state/wg.key.tmp" "$state/wg.key"
 }
 
@@ -316,9 +335,103 @@ maintenance() {
   fi
 }
 
+duration() { # seconds -> "4 min 12 s"
+  local s=$1
+  if [ "$s" -ge 3600 ]; then
+    printf '%d h %d min' $((s / 3600)) $((s % 3600 / 60))
+  elif [ "$s" -ge 60 ]; then
+    printf '%d min %d s' $((s / 60)) $((s % 60))
+  else
+    printf '%d s' "$s"
+  fi
+}
+
+post() { # webhook message
+  local body
+  body=$(jq -nc --arg c "$2" '{content: $c}') || return 1
+  # The URL goes to curl as config on stdin, so it's in neither the process list nor an error.
+  printf 'url = "%s"\n' "$1" | curl -fsS -o /dev/null --connect-timeout 5 --max-time 10 -K - \
+    -H 'Content-Type: application/json' --data-binary "$body" 2>/dev/null
+}
+
+watch_backend() {
+  local webhook url last_ok fails=0 down="" idle="" post_failed="" next msg
+  local pending=()
+  local url_re='^https?://[^[:space:]"\]+$'
+
+  # Line 2 of user-data. Re-read every 10 min while there's none, so adding it needs no reboot.
+  while :; do
+    if user_data 5; then
+      webhook=$ud_webhook
+      ud_key=""
+      ud_webhook=""
+      if [[ $webhook =~ $url_re ]]; then
+        break
+      elif [ -n "$webhook" ]; then
+        log "line 2 of user-data is not an http(s) URL; checking again in 10 min"
+      else
+        log "no webhook on line 2 of user-data; checking again in 10 min"
+      fi
+    fi
+    sleep 600
+  done
+  log "watching the backend; alerts go to the webhook from user-data"
+
+  # Starts out up, so a fresh boot doesn't post a recovery.
+  last_ok=$EPOCHSECONDS
+  while :; do
+    next=$((EPOCHSECONDS + 5))
+    if url=$(jq -er '.watch.url' "$state/current/bundle.json" 2>/dev/null); then
+      idle=""
+      if curl -fsS -m 3 -o /dev/null "$url" 2>/dev/null; then
+        if [ -n "$down" ]; then
+          msg="edge VPS: backend reachable again after $(duration $((EPOCHSECONDS - last_ok)))"
+          log "$msg"
+          pending+=("$msg")
+          down=""
+        fi
+        fails=0
+        last_ok=$EPOCHSECONDS
+      else
+        fails=$((fails + 1))
+        if [ -z "$down" ] && [ "$fails" -ge 6 ]; then
+          msg="edge VPS: backend unreachable over the tunnel for $(duration $((EPOCHSECONDS - last_ok))) ($url)"
+          log "$msg"
+          pending+=("$msg")
+          down=1
+        fi
+      fi
+    else
+      [ -n "$idle" ] || log "no watch.url in the current bundle; checking again every minute"
+      idle=1
+      next=$((EPOCHSECONDS + 60))
+      if [ -z "$down" ]; then
+        fails=0
+        last_ok=$EPOCHSECONDS
+      fi
+    fi
+
+    while [ ${#pending[@]} -gt 0 ]; do
+      if post "$webhook" "${pending[0]}"; then
+        pending=("${pending[@]:1}")
+        post_failed=""
+      else
+        [ -n "$post_failed" ] || log "posting to the webhook failed; retrying every loop"
+        post_failed=1
+        break
+      fi
+    done
+
+    if [ "$next" -gt "$EPOCHSECONDS" ]; then
+      sleep $((next - EPOCHSECONDS))
+    fi
+  done
+}
+
 cmd=${1:-}
 case "$cmd" in
 secrets) secrets ;;
+watch) watch_backend ;;
 boot | poll | maintenance | kexec)
   exec 9>"$state/lock"
   if [ "$cmd" = poll ]; then
@@ -334,7 +447,7 @@ boot | poll | maintenance | kexec)
   esac
   ;;
 *)
-  echo "usage: edge-sync secrets|boot|poll|maintenance|kexec" >&2
+  echo "usage: edge-sync secrets|boot|poll|maintenance|kexec|watch" >&2
   exit 2
   ;;
 esac

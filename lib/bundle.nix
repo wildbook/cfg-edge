@@ -95,10 +95,13 @@ let
     AllowedIPs = ${concatStringsSep ", " p.allowedIPs}
   '') checkedPeers;
 
-  bundleJson = builtins.toJSON {
-    wireguard = { inherit (site.wireguard) listenPort address; };
-    tcpPorts = map (f: f.port) tcp;
-  };
+  bundleJson = builtins.toJSON (
+    {
+      wireguard = { inherit (site.wireguard) listenPort address; };
+      tcpPorts = map (f: f.port) tcp;
+    }
+    // lib.optionalAttrs (site ? watch) { watch = { inherit (site.watch) url; }; }
+  );
 in
 pkgs.runCommand "edge-bundle"
   {
