@@ -69,6 +69,27 @@
       port = 7868;
       to = "10.77.0.3:7868";
     }
+    {
+      # Temporary: the NAS's edge entrypoints and RTMP, for testing before the cutover.
+      name = "nas-test-https";
+      proto = "tcp";
+      port = 9443;
+      to = "10.77.0.3:8443";
+      proxyProtocol = true;
+    }
+    {
+      name = "nas-test-http";
+      proto = "tcp";
+      port = 9080;
+      to = "10.77.0.3:8080";
+      proxyProtocol = true;
+    }
+    {
+      name = "nas-test-rtmp";
+      proto = "tcp";
+      port = 9935;
+      to = "10.77.0.3:1935";
+    }
   ];
 
   # Public addresses the leak check allows in this repo.
