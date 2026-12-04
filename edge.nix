@@ -28,8 +28,8 @@
   ];
 
   # Polled every 5 s over the tunnel by edge-watch, which posts to the Discord webhook from
-  # user-data when it stops answering for 30 s, and again when it's back.
-  watch.url = "http://10.77.0.2:8099/health";
+  # user-data when it stops answering for 30 s, and again when it's back. Gatus runs on the NAS.
+  watch.url = "http://10.77.0.3:8099/health";
 
   # proto "tcp" goes through HAProxy (proxyProtocol = true sends PROXY v2 with the client IP);
   # proto "udp" is an nftables DNAT, and the backend sees the VPS's tunnel address as the source.
@@ -68,27 +68,6 @@
       proto = "tcp";
       port = 7868;
       to = "10.77.0.3:7868";
-    }
-    {
-      # Temporary: the NAS's edge entrypoints and RTMP, for testing before the cutover.
-      name = "nas-test-https";
-      proto = "tcp";
-      port = 9443;
-      to = "10.77.0.3:8443";
-      proxyProtocol = true;
-    }
-    {
-      name = "nas-test-http";
-      proto = "tcp";
-      port = 9080;
-      to = "10.77.0.3:8080";
-      proxyProtocol = true;
-    }
-    {
-      name = "nas-test-rtmp";
-      proto = "tcp";
-      port = 9935;
-      to = "10.77.0.3:1935";
     }
   ];
 
