@@ -5,19 +5,27 @@
 {
   wireguard = {
     listenPort = 51820;
-    address = "10.77.0.1/30";
+    address = "10.77.0.1/29";
     peers = [
       {
         name = "backend";
         publicKey = "oRRZGuS++Iaxy0jcax8PrxBPsEjJ2utHOcSvMhDqHCg=";
         allowedIPs = [ "10.77.0.2/32" ];
       }
+      {
+        name = "nas";
+        publicKey = "ScbABw+KAxsXr/+g9JHTb443kkuWKi/ZPNbeKGUYpGw=";
+        allowedIPs = [ "10.77.0.3/32" ];
+      }
     ];
   };
 
   # Tunnel sources that may use the VPS as their internet exit (stellar and Owncast federation
-  # egress; the backend SNATs those containers to 10.77.0.2 on the tunnel).
-  egressFrom = [ "10.77.0.2/32" ];
+  # egress; each backend SNATs those containers to its tunnel address).
+  egressFrom = [
+    "10.77.0.2/32"
+    "10.77.0.3/32"
+  ];
 
   # Polled every 5 s over the tunnel by edge-watch, which posts to the Discord webhook from
   # user-data when it stops answering for 30 s, and again when it's back.
@@ -46,6 +54,20 @@
       proto = "tcp";
       port = 1935;
       to = "10.77.0.2:1935";
+    }
+    {
+      # Stellar DHT peer ports (stellar-dht.wildbook.me:7867/7868); the nodes don't take PROXY
+      # headers.
+      name = "stellar";
+      proto = "tcp";
+      port = 7867;
+      to = "10.77.0.3:7867";
+    }
+    {
+      name = "stellar-ox";
+      proto = "tcp";
+      port = 7868;
+      to = "10.77.0.3:7868";
     }
   ];
 
