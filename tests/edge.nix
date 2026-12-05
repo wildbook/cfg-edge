@@ -1,7 +1,8 @@
-# A client reaches the backend through the edge with its real IP; config changes apply live
-# without restarting HAProxy; broken and tampered releases are refused; the webhook from user-data
-# hears when the backend stops answering; a new image is staged and kexec'd into, and the
-# WireGuard key, bundle and peer endpoint carry over without the network.
+# A client reaches the backend through the edge with its real IP, and a TLS name with its own route
+# reaches that backend; config changes apply live without restarting HAProxy; broken and tampered
+# releases are refused; the webhook from user-data hears when the backend stops answering; a new
+# image is staged and kexec'd into, and the WireGuard key, bundle and peer endpoint carry over
+# without the network.
 { self }:
 { config, pkgs, ... }:
 let
@@ -48,7 +49,10 @@ let
     minisign -G -W -p $out/minisign.pub -s $out/minisign.key >/dev/null
   '';
 
-  mkBundle = import ../lib/bundle.nix { inherit pkgs; inherit (pkgs) lib; };
+  mkBundle = import ../lib/bundle.nix {
+    inherit pkgs;
+    inherit (pkgs) lib;
+  };
   mkRelease = import ../lib/release.nix { inherit (pkgs) runCommand writeText; };
   makeRelease = pkgs.callPackage ../lib/make-release.nix { };
 
@@ -72,6 +76,7 @@ let
         proto = "tcp";
         port = 443;
         to = "10.77.0.2:8443";
+        sni."sni.test" = "10.77.0.2:8444";
         proxyProtocol = true;
       }
       {
@@ -91,6 +96,12 @@ let
     inherit port;
     to = "10.77.0.2:${toString port}";
   };
+
+  sniCert = pkgs.runCommand "edge-test-sni-cert" { nativeBuildInputs = [ pkgs.openssl ]; } ''
+    mkdir $out
+    openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 3650 \
+      -subj /CN=sni.test -keyout $out/key.pem -out $out/cert.pem
+  '';
 
   bundle1 = mkBundle (site [ ]);
   bundle2 = mkBundle (site [ (game 25565) ]);
@@ -222,6 +233,12 @@ in
         enable = true;
         appendHttpConfig = ''
           server { listen 8443 proxy_protocol; location / { return 200 "$proxy_protocol_addr\n"; } }
+          server {
+            listen 8444 ssl proxy_protocol;
+            ssl_certificate ${sniCert}/cert.pem;
+            ssl_certificate_key ${sniCert}/key.pem;
+            location / { return 200 "sni $proxy_protocol_addr\n"; }
+          }
           server { listen 8080 proxy_protocol; location / { return 200 "http $proxy_protocol_addr\n"; } }
           server { listen 25565; location / { return 200 "game\n"; } }
           server { listen 25566; location / { return 200 "game2\n"; } }
@@ -295,6 +312,12 @@ in
     with subtest("the backend sees the client's address through PROXY protocol"):
         client.wait_until_succeeds(f"curl -4fsS http://edge:443/ | grep -x {client_ip}")
         client.succeed(f"curl -4fsS http://edge:80/ | grep -x 'http {client_ip}'")
+
+    with subtest("a TLS name with its own route goes to its backend, other names to the default"):
+        edge_ip = "${nodes.edge.networking.primaryIPAddress}"
+        client.succeed(f"curl -4fsSk --resolve sni.test:443:{edge_ip} https://sni.test/ | grep -x 'sni {client_ip}'")
+        # The default backend speaks plain HTTP here, so a TLS client for another name fails.
+        client.fail(f"curl -4fsSk --max-time 10 --resolve other.test:443:{edge_ip} https://other.test/")
 
     with subtest("ports that aren't forwarded are closed"):
         client.fail("curl -4fsS --max-time 3 http://edge:25565/")

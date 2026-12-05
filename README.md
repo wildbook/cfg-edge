@@ -10,7 +10,8 @@ Edit `edge.nix` and push. CI tests it and publishes a release, and the VPS appli
 couple of minutes without restarting anything. If applying fails, it rolls back.
 
 TCP forwards with `proxyProtocol = true` pass the client IP as PROXY v2, so trust `10.77.0.1` for
-it on the backend. UDP forwards are plain DNAT.
+it on the backend. A TCP forward can send some TLS names elsewhere with `sni."<name>" = "<addr>"`;
+HAProxy reads the name from the ClientHello and doesn't terminate TLS. UDP forwards are plain DNAT.
 
 ## Updates
 

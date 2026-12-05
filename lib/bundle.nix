@@ -5,8 +5,10 @@ site:
 let
   inherit (lib)
     concatMapStringsSep
+    concatStrings
     concatStringsSep
     filter
+    mapAttrsToList
     optionalString
     ;
 
@@ -15,10 +17,12 @@ let
   ports = fs: concatMapStringsSep ", " (f: toString f.port) fs;
 
   checkedPeers =
-    assert lib.assertMsg (lib.all (p: !(p ? endpoint)) site.wireguard.peers)
-      "edge.nix: peers connect in and have no endpoint";
-    assert lib.assertMsg (lib.all (f: f.proto == "tcp" || f.proto == "udp") site.forwards)
-      "edge.nix: forward proto must be tcp or udp";
+    assert lib.assertMsg (lib.all (
+      p: !(p ? endpoint)
+    ) site.wireguard.peers) "edge.nix: peers connect in and have no endpoint";
+    assert lib.assertMsg (lib.all (
+      f: f.proto == "tcp" || f.proto == "udp"
+    ) site.forwards) "edge.nix: forward proto must be tcp or udp";
     site.wireguard.peers;
 
   haproxyCfg = ''
@@ -35,14 +39,33 @@ let
         timeout client-fin 30s
         timeout server-fin 30s
   ''
-  + concatMapStringsSep "" (f: ''
+  + concatMapStringsSep "" (
+    f:
+    let
+      # TLS names that go to another backend: `sni."<name>" = "<addr:port>"`. HAProxy reads the
+      # name from the ClientHello without terminating TLS. Everything else, including clients that
+      # send no ClientHello within 5 s, goes to `to`.
+      sni = f.sni or { };
+      server =
+        to: "    server backend ${to}${optionalString (f.proxyProtocol or false) " send-proxy-v2"}\n";
+    in
+    ''
 
-    listen ${f.name}
-        # Separate sockets: a v4v6 socket would hand IPv4 clients on as IPv4-mapped IPv6 addresses.
-        bind 0.0.0.0:${toString f.port}
-        bind :::${toString f.port} v6only
-        server backend ${f.to}${optionalString (f.proxyProtocol or false) " send-proxy-v2"}
-  '') tcp;
+      listen ${f.name}
+          # Separate sockets: a v4v6 socket would hand IPv4 clients on as IPv4-mapped IPv6 addresses.
+          bind 0.0.0.0:${toString f.port}
+          bind :::${toString f.port} v6only
+    ''
+    + optionalString (sni != { }) (
+      "    tcp-request inspect-delay 5s\n"
+      + "    tcp-request content accept if { req.ssl_hello_type 1 }\n"
+      + concatStrings (
+        mapAttrsToList (name: _: "    use_backend ${f.name}-${name} if { req.ssl_sni -i ${name} }\n") sni
+      )
+    )
+    + server f.to
+    + concatStrings (mapAttrsToList (name: to: "\nbackend ${f.name}-${name}\n" + server to) sni)
+  ) tcp;
 
   nftables = ''
     flush ruleset
@@ -66,9 +89,9 @@ let
         ct status dnat accept
         # Tunnel egress goes to public addresses only; the metadata service holds the WireGuard key.
         iifname "wg0" ip daddr { 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 224.0.0.0/3 } drop
-        ${optionalString (site.egressFrom != [ ])
-          ''iifname "wg0" ip saddr { ${concatStringsSep ", " site.egressFrom} } oifname != "wg0" accept''
-        }
+        ${optionalString (
+          site.egressFrom != [ ]
+        ) ''iifname "wg0" ip saddr { ${concatStringsSep ", " site.egressFrom} } oifname != "wg0" accept''}
       }
     }
 
@@ -106,7 +129,12 @@ in
 pkgs.runCommand "edge-bundle"
   {
     nativeBuildInputs = [ pkgs.haproxy ];
-    inherit haproxyCfg nftables wgPeers bundleJson;
+    inherit
+      haproxyCfg
+      nftables
+      wgPeers
+      bundleJson
+      ;
     passAsFile = [
       "haproxyCfg"
       "nftables"

@@ -39,9 +39,11 @@
       proto = "tcp";
       port = 443;
       to = "10.77.0.2:8443";
+      sni."stream.wildbook.me" = "10.77.0.3:8443";
       proxyProtocol = true;
     }
     {
+      # Plain HTTP only redirects to HTTPS, which the backend does for every name.
       name = "http";
       proto = "tcp";
       port = 80;
@@ -53,7 +55,7 @@
       name = "rtmp";
       proto = "tcp";
       port = 1935;
-      to = "10.77.0.2:1935";
+      to = "10.77.0.3:1935";
     }
     {
       # Stellar DHT peer ports (stellar-dht.wildbook.me:7867/7868); the nodes don't take PROXY
